@@ -123,8 +123,8 @@ export function InfoModal({ modal, onClose, onSubmitReport }: InfoModalProps) {
           <div className="space-y-3 text-sm leading-relaxed text-[#3a4a40] dark:text-[#a8bab0]">
             <p>
               <strong className="text-[#111c16] dark:text-white">How matching works:</strong>{' '}
-              Choose your region (Worldwide or Only Bangladesh), your gender, and who you want to
-              meet before starting.
+              Choose your region (Worldwide or Only Bangladesh) and select your gender before
+              starting.
             </p>
             <p>
               <strong className="text-[#111c16] dark:text-white">How Male/Female identification works:</strong>{' '}

@@ -8,7 +8,6 @@ import type {
   ChatMessage,
   ChatPhase,
   GenderIdentity,
-  GenderPreference,
   PartnerInfo,
   RegionChoice,
   ReportReason,
@@ -46,7 +45,6 @@ export default function App() {
   const [phase, setPhase] = useState<ChatPhase>('landing');
   const [region, setRegion] = useState<RegionChoice>('worldwide');
   const [gender, setGender] = useState<GenderIdentity>('male');
-  const [preference, setPreference] = useState<GenderPreference>('any');
   const [agreed, setAgreed] = useState<boolean>(false);
 
   const [onlineCount, setOnlineCount] = useState<number>(1);
@@ -274,10 +272,9 @@ export default function App() {
       type: 'queue:join',
       region,
       gender,
-      preference,
       blockedTokens: blockedTokensRef.current,
     });
-  }, [region, gender, preference, sendWs]);
+  }, [region, gender, sendWs]);
 
   const handleCancelSearch = () => {
     sendWs({ type: 'queue:cancel' });
@@ -364,12 +361,10 @@ export default function App() {
         <SetupScreen
           region={region}
           gender={gender}
-          preference={preference}
           agreed={agreed}
           onBack={() => setPhase('landing')}
           onChangeRegion={setRegion}
           onChangeGender={setGender}
-          onChangePreference={setPreference}
           onToggleAgreed={() => setAgreed((a) => !a)}
           onContinue={joinQueue}
           onOpenModal={setModal}
@@ -383,7 +378,6 @@ export default function App() {
           searchingCount={searchingCount}
           region={region}
           gender={gender}
-          preference={preference}
           partner={partner}
           messages={messages}
           partnerTyping={partnerTyping}

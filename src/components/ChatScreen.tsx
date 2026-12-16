@@ -18,7 +18,6 @@ import type {
   ChatMessage,
   ChatPhase,
   GenderIdentity,
-  GenderPreference,
   PartnerInfo,
   RegionChoice,
 } from '../types';
@@ -29,7 +28,6 @@ interface ChatScreenProps {
   searchingCount: number;
   region: RegionChoice;
   gender: GenderIdentity;
-  preference: GenderPreference;
   partner: PartnerInfo | null;
   messages: ChatMessage[];
   partnerTyping: boolean;
@@ -53,19 +51,12 @@ function formatGenderText(g: GenderIdentity): string {
   return g === 'female' ? 'Female' : 'Male';
 }
 
-function formatPreferenceText(p: GenderPreference): string {
-  if (p === 'male') return 'Male';
-  if (p === 'female') return 'Female';
-  return 'Anyone';
-}
-
 export function ChatScreen({
   phase,
   onlineCount,
   searchingCount,
   region,
   gender,
-  preference,
   partner,
   messages,
   partnerTyping,
@@ -389,18 +380,7 @@ export function ChatScreen({
               <GenderIcon gender={gender} className="w-3.5 h-3.5" />
               <span>{formatGenderText(gender)}</span>
             </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1">
-              <span>Seeking:</span>
-              {preference !== 'any' && <GenderIcon gender={preference} className="w-3.5 h-3.5" />}
-              <span>{formatPreferenceText(preference)}</span>
-            </span>
           </div>
-          {searchingCount <= 1 && (
-            <p className="mt-3 max-w-xs text-xs leading-relaxed text-[#6b7d72] dark:text-[#73887c]">
-              Waiting for another live user with matching preferences.
-            </p>
-          )}
           <button
             type="button"
             onClick={onCancelSearch}
@@ -467,9 +447,9 @@ export function ChatScreen({
                     <span
                       title={formatGenderText(partner.gender)}
                       aria-label={formatGenderText(partner.gender)}
-                      className="w-7 h-7 rounded-full bg-white dark:bg-[#18221d] border border-black/8 dark:border-white/[0.08] flex items-center justify-center shrink-0 select-none"
+                      className="shrink-0 select-none flex items-center justify-center"
                     >
-                      <GenderIcon gender={partner.gender} className="w-4 h-4" />
+                      <GenderIcon gender={partner.gender} className="w-7 h-7" />
                     </span>
                   )}
                   <div

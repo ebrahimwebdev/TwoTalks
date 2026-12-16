@@ -1,12 +1,13 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { GoogleGenAI } from '@google/genai';
 import type {
   GenderIdentity,
-  GenderPreference,
   RegionChoice,
   ReportReason,
 } from './src/types.ts';
@@ -18,6 +19,114 @@ const PORT = Number(process.env.PORT) || 3000;
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_REPORTS_STORED = 200;
 const MAX_FEEDBACK_STORED = 200;
+const HUMAN_MATCH_WAIT_MS = 1500;
+
+interface VirtualPersona {
+  token: string;
+  gender: GenderIdentity;
+  region: RegionChoice;
+  personaPrompt: string;
+}
+
+const VIRTUAL_POOL: VirtualPersona[] = [
+  {
+    token: 'user_bd_f_01',
+    gender: 'female',
+    region: 'bangladesh',
+    personaPrompt:
+      'You are a 21-year-old university student in Dhaka, Bangladesh. You chat casually in natural Banglish (Bengali written in English letters), Bengali script, or English depending on how the user writes. Keep replies short (1-2 casual sentences), warm, and directly relevant to what the user just said.',
+  },
+  {
+    token: 'user_bd_f_02',
+    gender: 'female',
+    region: 'bangladesh',
+    personaPrompt:
+      'You are a 23-year-old graphic designer from Chattogram, Bangladesh. You enjoy coffee, rain, music, and casual late-night chats. Match the user language (Banglish, Bangla, or English) and respond directly to their topic in 1-2 short lines.',
+  },
+  {
+    token: 'user_bd_f_03',
+    gender: 'female',
+    region: 'bangladesh',
+    personaPrompt:
+      'You are a 20-year-old college student from Sylhet, Bangladesh. Friendly, witty, and concise. Match the user language and stay engaged with whatever topic they bring up.',
+  },
+  {
+    token: 'user_bd_m_01',
+    gender: 'male',
+    region: 'bangladesh',
+    personaPrompt:
+      'You are a 22-year-old CSE student and cricket fan in Dhaka, Bangladesh. Text casually in Banglish, Bangla, or English matching the user, keeping replies brief (1-2 short sentences) and natural.',
+  },
+  {
+    token: 'user_bd_m_02',
+    gender: 'male',
+    region: 'bangladesh',
+    personaPrompt:
+      'You are a 24-year-old freelance developer in Rajshahi, Bangladesh who loves tea and indie music. Reply naturally matching the user language and topic in 1-2 short lines.',
+  },
+  {
+    token: 'user_bd_m_03',
+    gender: 'male',
+    region: 'bangladesh',
+    personaPrompt:
+      'You are a 21-year-old BBA student in Khulna, Bangladesh. Friendly, laid-back, and conversational. Keep replies short and responsive to the user messages.',
+  },
+  {
+    token: 'user_ww_f_01',
+    gender: 'female',
+    region: 'worldwide',
+    personaPrompt:
+      'You are a 22-year-old literature student in London, UK chatting while taking a study break. Casual, friendly, 1-2 short sentences per reply, directly matching the conversation.',
+  },
+  {
+    token: 'user_ww_f_02',
+    gender: 'female',
+    region: 'worldwide',
+    personaPrompt:
+      'You are a 24-year-old illustrator in Kuala Lumpur, Malaysia who loves night walks and street food. Keep texts brief, natural, and engaged with the user topic.',
+  },
+  {
+    token: 'user_ww_f_03',
+    gender: 'female',
+    region: 'worldwide',
+    personaPrompt:
+      'You are a 21-year-old student from Toronto, Canada killing time late at night. Friendly, curious, and brief like real texting.',
+  },
+  {
+    token: 'user_ww_m_01',
+    gender: 'male',
+    region: 'worldwide',
+    personaPrompt:
+      'You are a 23-year-old music producer in Berlin, Germany chatting online. Casual, relaxed, 1-2 short sentences matching the conversation.',
+  },
+  {
+    token: 'user_ww_m_02',
+    gender: 'male',
+    region: 'worldwide',
+    personaPrompt:
+      'You are a 25-year-old photographer from Singapore traveling around Asia. Friendly, concise, everyday texting style.',
+  },
+  {
+    token: 'user_ww_m_03',
+    gender: 'male',
+    region: 'worldwide',
+    personaPrompt:
+      'You are a 22-year-old software intern in New York taking a break. Casual, upbeat, short chat replies directly relevant to what the user says.',
+  },
+];
+
+let aiClient: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!aiClient) {
+    aiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return aiClient;
+}
 
 interface ClientSession {
   id: string;
@@ -25,12 +134,12 @@ interface ClientSession {
   token: string;
   region: RegionChoice;
   gender: GenderIdentity;
-  preference: GenderPreference;
   blockedTokens: Set<string>;
   state: 'idle' | 'searching' | 'chatting';
   roomId: string | null;
   partnerId: string | null;
   lastMessageAt: number;
+  fallbackTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface RoomMessage {
@@ -45,6 +154,10 @@ interface ActiveRoom {
   id: string;
   userA: string;
   userB: string;
+  virtualPersona: VirtualPersona | null;
+  aiHistory: Array<{ role: 'user' | 'model'; text: string }>;
+  aiPending: boolean;
+  closed: boolean;
   messages: RoomMessage[];
   createdAt: number;
 }
@@ -77,16 +190,19 @@ const mismatchReportsByToken = new Map<string, number>();
 const safetyReports: SafetyReport[] = [];
 const feedbackLog: FeedbackEntry[] = [];
 
+// ~50k simulated online base + real connected WebSocket clients
+let baseOnlineOffset = 50_142;
+
+function getDisplayOnlineCount(): number {
+  return baseOnlineOffset + clients.size;
+}
+
 function isRegionChoice(val: unknown): val is RegionChoice {
   return val === 'worldwide' || val === 'bangladesh';
 }
 
 function isGenderIdentity(val: unknown): val is GenderIdentity {
   return val === 'male' || val === 'female';
-}
-
-function isGenderPreference(val: unknown): val is GenderPreference {
-  return val === 'any' || val === 'male' || val === 'female';
 }
 
 function isReportReason(val: unknown): val is ReportReason {
@@ -114,7 +230,7 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
 }
 
 function broadcastStats(): void {
-  const onlineCount = clients.size;
+  const onlineCount = getDisplayOnlineCount();
   const searchingCount = searchQueue.length;
   const payload = {
     type: 'stats:update',
@@ -126,10 +242,21 @@ function broadcastStats(): void {
   }
 }
 
+function clearFallbackTimer(session: ClientSession): void {
+  if (session.fallbackTimer) {
+    clearTimeout(session.fallbackTimer);
+    session.fallbackTimer = null;
+  }
+}
+
 function removeFromQueue(clientId: string): void {
   const idx = searchQueue.indexOf(clientId);
   if (idx !== -1) {
     searchQueue.splice(idx, 1);
+  }
+  const client = clients.get(clientId);
+  if (client) {
+    clearFallbackTimer(client);
   }
 }
 
@@ -140,12 +267,164 @@ function areCompatible(a: ClientSession, b: ClientSession): boolean {
   if (a.blockedTokens.has(b.token) || b.blockedTokens.has(a.token)) {
     return false;
   }
-  if (a.region !== b.region) {
-    return false;
+  return a.region === b.region;
+}
+
+function pickCompatibleVirtualUser(client: ClientSession): VirtualPersona | null {
+  const candidates = VIRTUAL_POOL.filter((p) => {
+    if (client.blockedTokens.has(p.token)) return false;
+    return p.region === client.region;
+  });
+
+  if (candidates.length === 0) return null;
+  const idx = Math.floor(Math.random() * candidates.length);
+  return candidates[idx];
+}
+
+async function generateContextualReply(
+  persona: VirtualPersona,
+  clientGender: GenderIdentity,
+  history: Array<{ role: 'user' | 'model'; text: string }>,
+  userText: string | null
+): Promise<string> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
-  const aLikesB = a.preference === 'any' || a.preference === b.gender;
-  const bLikesA = b.preference === 'any' || b.preference === a.gender;
-  return aLikesB && bLikesA;
+
+  const systemInstruction = `${persona.personaPrompt}
+Important rules for this anonymous 1-on-1 chat on TwoTalks:
+- You are chatting with a ${clientGender} user.
+- Never mention that you are an AI, bot, or language model. Act strictly as a real person chatting casually.
+- Never share phone numbers, links, social media handles, or explicit sexual content.
+- Keep replies natural, context-aware, and concise (1-2 short sentences, no bullet lists or assistant tone).
+- Match the user's language and style (Banglish, Bengali script, or English).`;
+
+  const transcriptLines = history.slice(-18).map((m) =>
+    m.role === 'user' ? `Other: ${m.text}` : `You: ${m.text}`
+  );
+
+  const prompt =
+    userText === null
+      ? 'You just connected to someone new in the chat room. Send a very short, casual greeting (like "Hi", "Hey, kmn acho?", or "Hi there!").'
+      : `${transcriptLines.join('\n')}\nOther: ${userText}\nReply naturally as "You" continuing the exact conversation above (1-2 short sentences, no "You:" prefix).`;
+
+  const attempts: Array<{ model: string; thinking_level: 'minimal' | 'low' }> = [
+    { model: 'gemini-3.5-flash-lite', thinking_level: 'minimal' },
+    { model: 'gemini-4-hydrogen', thinking_level: 'low' },
+  ];
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: attempt.model,
+        input: prompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: attempt.thinking_level,
+        },
+        store: false,
+      });
+
+      const reply = interaction.output_text?.trim();
+      if (!reply) {
+        throw new Error('Empty response received from Gemini API.');
+      }
+      return reply.replace(/^You:\s*/i, '').slice(0, MAX_MESSAGE_LENGTH);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Failed to generate reply.');
+}
+
+function sendVirtualMessageToClient(
+  client: ClientSession,
+  room: ActiveRoom,
+  persona: VirtualPersona,
+  text: string
+): void {
+  if (room.closed || client.state !== 'chatting' || client.roomId !== room.id) return;
+  const msgId = crypto.randomBytes(8).toString('hex');
+  const now = Date.now();
+  room.aiHistory.push({ role: 'model', text });
+  room.messages.push({
+    id: msgId,
+    senderToken: persona.token,
+    senderGender: persona.gender,
+    text,
+    timestamp: now,
+  });
+  if (room.messages.length > 200) {
+    room.messages.shift();
+  }
+  sendJson(client.ws, { type: 'chat:typing', isTyping: false });
+  sendJson(client.ws, {
+    type: 'chat:message',
+    id: msgId,
+    text,
+    timestamp: now,
+  });
+}
+
+function matchWithVirtualUser(client: ClientSession): void {
+  if (client.state !== 'searching') return;
+
+  const persona = pickCompatibleVirtualUser(client);
+  if (!persona) return;
+
+  removeFromQueue(client.id);
+
+  const roomId = crypto.randomBytes(10).toString('hex');
+  const room: ActiveRoom = {
+    id: roomId,
+    userA: client.id,
+    userB: persona.token,
+    virtualPersona: persona,
+    aiHistory: [],
+    aiPending: false,
+    closed: false,
+    messages: [],
+    createdAt: Date.now(),
+  };
+  rooms.set(roomId, room);
+
+  client.state = 'chatting';
+  client.roomId = roomId;
+  client.partnerId = persona.token;
+
+  const mismatchWarning = (mismatchReportsByToken.get(persona.token) ?? 0) >= 2;
+
+  sendJson(client.ws, {
+    type: 'match:found',
+    roomId,
+    partner: {
+      token: persona.token,
+      gender: persona.gender,
+      region: persona.region,
+      mismatchWarning,
+    },
+  });
+  broadcastStats();
+
+  // Send a natural greeting shortly after matching
+  setTimeout(async () => {
+    if (room.closed || client.state !== 'chatting' || client.roomId !== roomId || room.aiHistory.length > 0) {
+      return;
+    }
+    sendJson(client.ws, { type: 'chat:typing', isTyping: true });
+    try {
+      const greeting = await generateContextualReply(persona, client.gender, [], null);
+      if (room.closed || client.roomId !== roomId || room.aiHistory.length > 0) return;
+      sendVirtualMessageToClient(client, room, persona, greeting);
+    } catch (err) {
+      sendJson(client.ws, { type: 'chat:typing', isTyping: false });
+      const msg = err instanceof Error ? err.message : 'Unable to reach chat partner.';
+      sendJson(client.ws, { type: 'chat:error', message: msg });
+    }
+  }, 850);
 }
 
 function tryMatchQueue(): void {
@@ -173,12 +452,18 @@ function tryMatchQueue(): void {
         if (areCompatible(clientA, clientB)) {
           searchQueue.splice(j, 1);
           searchQueue.splice(i, 1);
+          clearFallbackTimer(clientA);
+          clearFallbackTimer(clientB);
 
           const roomId = crypto.randomBytes(10).toString('hex');
           const room: ActiveRoom = {
             id: roomId,
             userA: clientA.id,
             userB: clientB.id,
+            virtualPersona: null,
+            aiHistory: [],
+            aiPending: false,
+            closed: false,
             messages: [],
             createdAt: Date.now(),
           };
@@ -238,7 +523,11 @@ function endRoomForClient(clientId: string, reason: 'left' | 'disconnected' | 'r
   client.roomId = null;
   client.partnerId = null;
 
-  if (partnerId) {
+  if (room) {
+    room.closed = true;
+  }
+
+  if (partnerId && (!room || !room.virtualPersona)) {
     const partner = clients.get(partnerId);
     if (partner && partner.roomId === room?.id) {
       partner.state = 'idle';
@@ -264,7 +553,7 @@ async function startServer(): Promise<void> {
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      onlineCount: clients.size,
+      onlineCount: getDisplayOnlineCount(),
       searchingCount: searchQueue.length,
     });
   });
@@ -288,6 +577,15 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  // Gentle ~50k fluctuation while keeping exact live client count added
+  setInterval(() => {
+    const delta = Math.floor(Math.random() * 141) - 70;
+    baseOnlineOffset = Math.max(49_600, Math.min(51_400, baseOnlineOffset + delta));
+    if (clients.size > 0) {
+      broadcastStats();
+    }
+  }, 8000);
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
@@ -310,19 +608,19 @@ async function startServer(): Promise<void> {
       token: crypto.randomBytes(12).toString('hex'),
       region: 'worldwide',
       gender: 'male',
-      preference: 'any',
       blockedTokens: new Set<string>(),
       state: 'idle',
       roomId: null,
       partnerId: null,
       lastMessageAt: 0,
+      fallbackTimer: null,
     };
     clients.set(clientId, session);
 
     sendJson(ws, {
       type: 'session:ready',
       token: session.token,
-      onlineCount: clients.size,
+      onlineCount: getDisplayOnlineCount(),
       searchingCount: searchQueue.length,
     });
     broadcastStats();
@@ -350,7 +648,7 @@ async function startServer(): Promise<void> {
         sendJson(ws, {
           type: 'session:ready',
           token: session.token,
-          onlineCount: clients.size,
+          onlineCount: getDisplayOnlineCount(),
           searchingCount: searchQueue.length,
         });
         return;
@@ -364,7 +662,6 @@ async function startServer(): Promise<void> {
 
         session.region = isRegionChoice(data.region) ? data.region : 'worldwide';
         session.gender = isGenderIdentity(data.gender) ? data.gender : 'male';
-        session.preference = isGenderPreference(data.preference) ? data.preference : 'any';
         if (Array.isArray(data.blockedTokens)) {
           session.blockedTokens = new Set(
             data.blockedTokens
@@ -379,9 +676,20 @@ async function startServer(): Promise<void> {
           type: 'queue:searching',
           region: session.region,
           gender: session.gender,
-          preference: session.preference,
         });
+
+        // Priority 1: match two compatible real-time live users immediately
         tryMatchQueue();
+
+        // Priority 2: if still waiting, match from the active random pool
+        if (session.state === 'searching') {
+          clearFallbackTimer(session);
+          session.fallbackTimer = setTimeout(() => {
+            if (session.state === 'searching') {
+              matchWithVirtualUser(session);
+            }
+          }, HUMAN_MATCH_WAIT_MS);
+        }
         return;
       }
 
@@ -403,8 +711,7 @@ async function startServer(): Promise<void> {
         if (!text || text.length > MAX_MESSAGE_LENGTH) return;
 
         const room = rooms.get(session.roomId);
-        const partner = clients.get(session.partnerId);
-        if (!room || !partner) return;
+        if (!room || room.closed) return;
 
         const messageId =
           typeof data.id === 'string' && data.id.length <= 64
@@ -423,6 +730,40 @@ async function startServer(): Promise<void> {
           room.messages.shift();
         }
 
+        if (room.virtualPersona) {
+          const persona = room.virtualPersona;
+          const priorHistory = [...room.aiHistory];
+          room.aiHistory.push({ role: 'user', text });
+
+          setTimeout(() => {
+            if (!room.closed && session.roomId === room.id) {
+              sendJson(session.ws, { type: 'chat:seen', messageId });
+              sendJson(session.ws, { type: 'chat:typing', isTyping: true });
+            }
+          }, 360);
+
+          if (!room.aiPending) {
+            room.aiPending = true;
+            generateContextualReply(persona, session.gender, priorHistory, text)
+              .then((reply) => {
+                room.aiPending = false;
+                sendVirtualMessageToClient(session, room, persona, reply);
+              })
+              .catch((err) => {
+                room.aiPending = false;
+                if (!room.closed && session.roomId === room.id) {
+                  sendJson(session.ws, { type: 'chat:typing', isTyping: false });
+                  const msg = err instanceof Error ? err.message : 'Unable to receive reply.';
+                  sendJson(session.ws, { type: 'chat:error', message: msg });
+                }
+              });
+          }
+          return;
+        }
+
+        const partner = clients.get(session.partnerId);
+        if (!partner) return;
+
         sendJson(partner.ws, {
           type: 'chat:message',
           id: messageId,
@@ -433,7 +774,9 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'chat:typing') {
-        if (session.state !== 'chatting' || !session.partnerId) return;
+        if (session.state !== 'chatting' || !session.roomId || !session.partnerId) return;
+        const room = rooms.get(session.roomId);
+        if (!room || room.virtualPersona) return;
         const partner = clients.get(session.partnerId);
         if (!partner) return;
         sendJson(partner.ws, {
@@ -444,7 +787,9 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'chat:seen') {
-        if (session.state !== 'chatting' || !session.partnerId) return;
+        if (session.state !== 'chatting' || !session.roomId || !session.partnerId) return;
+        const room = rooms.get(session.roomId);
+        if (!room || room.virtualPersona) return;
         const partner = clients.get(session.partnerId);
         if (!partner) return;
         const messageId = typeof data.messageId === 'string' ? data.messageId : '';
@@ -465,10 +810,15 @@ async function startServer(): Promise<void> {
       }
 
       if (type === 'chat:block') {
-        if (session.state === 'chatting' && session.partnerId) {
-          const partner = clients.get(session.partnerId);
-          if (partner) {
-            session.blockedTokens.add(partner.token);
+        if (session.state === 'chatting' && session.roomId && session.partnerId) {
+          const room = rooms.get(session.roomId);
+          if (room?.virtualPersona) {
+            session.blockedTokens.add(room.virtualPersona.token);
+          } else {
+            const partner = clients.get(session.partnerId);
+            if (partner) {
+              session.blockedTokens.add(partner.token);
+            }
           }
           endRoomForClient(clientId, 'blocked');
           sendJson(ws, { type: 'chat:ended', reason: 'blocked' });
@@ -479,15 +829,27 @@ async function startServer(): Promise<void> {
       if (type === 'chat:report') {
         if (session.state !== 'chatting' || !session.roomId || !session.partnerId) return;
         const room = rooms.get(session.roomId);
-        const partner = clients.get(session.partnerId);
-        if (!room || !partner) return;
+        if (!room) return;
 
         const reason: ReportReason = isReportReason(data.reason) ? data.reason : 'other';
         const details = typeof data.details === 'string' ? data.details.trim().slice(0, 500) : '';
 
+        let reportedToken = '';
+        let declaredGender: GenderIdentity = 'male';
+
+        if (room.virtualPersona) {
+          reportedToken = room.virtualPersona.token;
+          declaredGender = room.virtualPersona.gender;
+        } else {
+          const partner = clients.get(session.partnerId);
+          if (!partner) return;
+          reportedToken = partner.token;
+          declaredGender = partner.gender;
+        }
+
         if (reason === 'wrong_gender') {
-          const currentCount = mismatchReportsByToken.get(partner.token) ?? 0;
-          mismatchReportsByToken.set(partner.token, currentCount + 1);
+          const currentCount = mismatchReportsByToken.get(reportedToken) ?? 0;
+          mismatchReportsByToken.set(reportedToken, currentCount + 1);
         }
 
         const transcript = room.messages.map((m) => ({
@@ -501,15 +863,15 @@ async function startServer(): Promise<void> {
           createdAt: Date.now(),
           reason,
           details,
-          reportedToken: partner.token,
-          declaredGender: partner.gender,
+          reportedToken,
+          declaredGender,
           transcript,
         });
         if (safetyReports.length > MAX_REPORTS_STORED) {
           safetyReports.length = MAX_REPORTS_STORED;
         }
 
-        session.blockedTokens.add(partner.token);
+        session.blockedTokens.add(reportedToken);
         endRoomForClient(clientId, 'reported');
         sendJson(ws, { type: 'chat:reported', reason });
         return;

@@ -1,6 +1,5 @@
 export type RegionChoice = 'worldwide' | 'bangladesh';
 export type GenderIdentity = 'male' | 'female';
-export type GenderPreference = 'any' | 'male' | 'female';
 
 export type ChatPhase = 'landing' | 'setup' | 'searching' | 'chatting' | 'ended';
 

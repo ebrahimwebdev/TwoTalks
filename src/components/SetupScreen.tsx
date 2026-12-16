@@ -1,17 +1,15 @@
 import { ArrowLeft, Check, Home, Info, ShieldCheck } from 'lucide-react';
 import { GenderIcon } from './GenderIcon';
-import type { GenderIdentity, GenderPreference, RegionChoice } from '../types';
+import type { GenderIdentity, RegionChoice } from '../types';
 import type { ModalType } from './InfoModal';
 
 interface SetupScreenProps {
   region: RegionChoice;
   gender: GenderIdentity;
-  preference: GenderPreference;
   agreed: boolean;
   onBack: () => void;
   onChangeRegion: (region: RegionChoice) => void;
   onChangeGender: (gender: GenderIdentity) => void;
-  onChangePreference: (pref: GenderPreference) => void;
   onToggleAgreed: () => void;
   onContinue: () => void;
   onOpenModal: (modal: ModalType) => void;
@@ -29,12 +27,10 @@ const RULES = [
 export function SetupScreen({
   region,
   gender,
-  preference,
   agreed,
   onBack,
   onChangeRegion,
   onChangeGender,
-  onChangePreference,
   onToggleAgreed,
   onContinue,
   onOpenModal,
@@ -157,35 +153,7 @@ export function SetupScreen({
                   </button>
                 ))}
               </div>
-            </div>
-
-            {/* Match preference */}
-            <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.06]">
-              <p className="text-xs font-medium text-[#4a5b50] dark:text-[#96aaa0] mb-2">
-                Match preference
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { id: 'any' as const, icon: null, text: 'Anyone' },
-                  { id: 'male' as const, icon: 'male' as const, text: 'Male' },
-                  { id: 'female' as const, icon: 'female' as const, text: 'Female' },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onChangePreference(opt.id)}
-                    className={`min-h-[44px] rounded-2xl px-2.5 text-sm font-semibold border transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                      preference === opt.id
-                        ? 'border-[#16B987] bg-[#16B987]/12 text-[#0b6e4f] dark:text-white'
-                        : 'border-black/10 dark:border-white/10 text-[#3a4a40] dark:text-[#96aaa0] hover:bg-black/5 dark:hover:bg-white/5'
-                    }`}
-                  >
-                    {opt.icon && <GenderIcon gender={opt.icon} className="w-[18px] h-[18px]" />}
-                    <span className="leading-none">{opt.text}</span>
-                  </button>
-                ))}
-              </div>
-              <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#586a5f] dark:text-[#84988d]">
+              <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#586a5f] dark:text-[#84988d]">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#16B987] shrink-0 mt-0.5" />
                 <span>
                   Gender is self-selected with no signup. You can flag fake gender anytime via{' '}
