@@ -396,6 +396,11 @@ export function ChatScreen({
               <span>{formatPreferenceText(preference)}</span>
             </span>
           </div>
+          {searchingCount <= 1 && (
+            <p className="mt-3 max-w-xs text-xs leading-relaxed text-[#6b7d72] dark:text-[#73887c]">
+              Waiting for another live user with matching preferences.
+            </p>
+          )}
           <button
             type="button"
             onClick={onCancelSearch}
