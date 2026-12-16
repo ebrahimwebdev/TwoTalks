@@ -1,0 +1,6 @@
+{
+  "name": "Two Strangers",
+  "description": "Talk to one random stranger anonymously in Bangla or English with gender identity selection, preferences, and zero chat history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
