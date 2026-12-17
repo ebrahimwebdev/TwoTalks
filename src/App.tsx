@@ -19,7 +19,10 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
+  iceCandidatePoolSize: 4,
 };
 
 function getStoredTheme(): boolean {
@@ -80,6 +83,10 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const rtcSetupPromiseRef = useRef<Promise<RTCPeerConnection | null> | null>(null);
+  const signalingQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const politeRef = useRef<boolean>(false);
+  const makingOfferRef = useRef<boolean>(false);
+  const ignoreOfferRef = useRef<boolean>(false);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -132,11 +139,16 @@ export default function App() {
 
   const closePeerConnection = useCallback(() => {
     rtcSetupPromiseRef.current = null;
+    politeRef.current = false;
+    makingOfferRef.current = false;
+    ignoreOfferRef.current = false;
     pendingIceRef.current = [];
     if (pcRef.current) {
       pcRef.current.ontrack = null;
       pcRef.current.onicecandidate = null;
       pcRef.current.onconnectionstatechange = null;
+      pcRef.current.oniceconnectionstatechange = null;
+      pcRef.current.onnegotiationneeded = null;
       pcRef.current.close();
       pcRef.current = null;
     }
@@ -219,7 +231,9 @@ export default function App() {
 
   const startRtcConnection = useCallback(
     async (isInitiator: boolean): Promise<RTCPeerConnection | null> => {
-      closePeerConnection();
+      politeRef.current = !isInitiator;
+      makingOfferRef.current = false;
+      ignoreOfferRef.current = false;
       setRtcStatus('connecting');
 
       const stream = await ensureLocalMedia();
@@ -243,14 +257,26 @@ export default function App() {
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
 
+      const refreshRemoteStreamSnapshot = () => {
+        if (!remoteStreamRef.current) return;
+        setRemoteStream(new MediaStream(remoteStreamRef.current.getTracks()));
+      };
+
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          remoteStreamRef.current = event.streams[0];
-          setRemoteStream(event.streams[0]);
-        } else {
-          remoteMedia.addTrack(event.track);
-          setRemoteStream(new MediaStream(remoteMedia.getTracks()));
+        const track = event.track;
+        const target = remoteStreamRef.current ?? new MediaStream();
+        if (!target.getTracks().some((t) => t.id === track.id)) {
+          target.addTrack(track);
         }
+        remoteStreamRef.current = target;
+        // Always assign a fresh MediaStream object so React re-renders when video arrives after audio
+        refreshRemoteStreamSnapshot();
+        setRtcStatus('connected');
+
+        track.onunmute = () => {
+          refreshRemoteStreamSnapshot();
+          setRtcStatus('connected');
+        };
       };
 
       pc.onicecandidate = (event) => {
@@ -262,16 +288,23 @@ export default function App() {
         }
       };
 
-      pc.onconnectionstatechange = () => {
-        const state = pc.connectionState;
-        if (state === 'connected') {
+      const syncConnectionStatus = () => {
+        const conn = pc.connectionState;
+        const ice = pc.iceConnectionState;
+        if (conn === 'connected' || ice === 'connected' || ice === 'completed') {
           setRtcStatus('connected');
-        } else if (state === 'connecting' || state === 'new') {
-          setRtcStatus('connecting');
-        } else if (state === 'failed' || state === 'disconnected') {
+        } else if (conn === 'failed' || ice === 'failed') {
           setRtcStatus('failed');
+          if (!politeRef.current && pc.signalingState === 'stable') {
+            pc.restartIce();
+          }
+        } else if (conn === 'connecting' || conn === 'new' || ice === 'checking' || ice === 'new') {
+          setRtcStatus((prev) => (prev === 'connected' ? 'connected' : 'connecting'));
         }
       };
+
+      pc.onconnectionstatechange = syncConnectionStatus;
+      pc.oniceconnectionstatechange = syncConnectionStatus;
 
       sendWs({
         type: 'rtc:media-state',
@@ -281,7 +314,9 @@ export default function App() {
 
       if (isInitiator) {
         try {
+          makingOfferRef.current = true;
           const offer = await pc.createOffer();
+          if (pc.signalingState !== 'stable') return pc;
           await pc.setLocalDescription(offer);
           if (pc.localDescription) {
             sendWs({
@@ -291,12 +326,14 @@ export default function App() {
           }
         } catch {
           setRtcStatus('failed');
+        } finally {
+          makingOfferRef.current = false;
         }
       }
 
       return pc;
     },
-    [closePeerConnection, ensureLocalMedia, sendWs]
+    [ensureLocalMedia, sendWs]
   );
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
@@ -338,7 +375,7 @@ export default function App() {
         );
       };
 
-      ws.onmessage = async (event) => {
+      ws.onmessage = (event) => {
         let data: Record<string, unknown>;
         try {
           data = JSON.parse(String(event.data)) as Record<string, unknown>;
@@ -378,6 +415,7 @@ export default function App() {
         if (type === 'match:found') {
           const p = data.partner as PartnerInfo | undefined;
           if (!p) return;
+          closePeerConnection();
           setPartner(p);
           setMessages([]);
           setPartnerTyping(false);
@@ -392,67 +430,80 @@ export default function App() {
           if (p.mode === 'video' && !p.isVirtual) {
             const setupPromise = startRtcConnection(Boolean(p.webrtcInitiator));
             rtcSetupPromiseRef.current = setupPromise;
-            await setupPromise;
+            signalingQueueRef.current = setupPromise.then(() => undefined);
           }
           return;
         }
 
         if (type === 'rtc:offer') {
-          if (rtcSetupPromiseRef.current) {
-            await rtcSetupPromiseRef.current;
-          }
-          const pc = pcRef.current;
           const sdp = data.sdp as RTCSessionDescriptionInit | undefined;
-          if (!pc || !sdp) return;
-          try {
-            await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-            await flushPendingIce(pc);
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            if (pc.localDescription) {
-              sendWs({
-                type: 'rtc:answer',
-                sdp: pc.localDescription.toJSON(),
-              });
+          if (!sdp) return;
+          signalingQueueRef.current = signalingQueueRef.current.then(async () => {
+            if (rtcSetupPromiseRef.current) {
+              await rtcSetupPromiseRef.current;
             }
-          } catch {
-            setRtcStatus('failed');
-          }
+            const pc = pcRef.current;
+            if (!pc) return;
+            try {
+              const offerCollision = makingOfferRef.current || pc.signalingState !== 'stable';
+              ignoreOfferRef.current = !politeRef.current && offerCollision;
+              if (ignoreOfferRef.current) return;
+
+              await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+              await flushPendingIce(pc);
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              if (pc.localDescription) {
+                sendWs({
+                  type: 'rtc:answer',
+                  sdp: pc.localDescription.toJSON(),
+                });
+              }
+            } catch {
+              setRtcStatus('failed');
+            }
+          });
           return;
         }
 
         if (type === 'rtc:answer') {
-          if (rtcSetupPromiseRef.current) {
-            await rtcSetupPromiseRef.current;
-          }
-          const pc = pcRef.current;
           const sdp = data.sdp as RTCSessionDescriptionInit | undefined;
-          if (!pc || !sdp) return;
-          try {
-            await pc.setRemoteDescription(new RTCSessionDescription(sdp));
-            await flushPendingIce(pc);
-          } catch {
-            setRtcStatus('failed');
-          }
+          if (!sdp) return;
+          signalingQueueRef.current = signalingQueueRef.current.then(async () => {
+            if (rtcSetupPromiseRef.current) {
+              await rtcSetupPromiseRef.current;
+            }
+            const pc = pcRef.current;
+            if (!pc || pc.signalingState === 'stable') return;
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+              await flushPendingIce(pc);
+            } catch {
+              setRtcStatus('failed');
+            }
+          });
           return;
         }
 
         if (type === 'rtc:ice') {
-          if (rtcSetupPromiseRef.current) {
-            await rtcSetupPromiseRef.current;
-          }
-          const pc = pcRef.current;
           const candidate = data.candidate as RTCIceCandidateInit | undefined;
-          if (!pc || !candidate) return;
-          if (!pc.remoteDescription) {
-            pendingIceRef.current.push(candidate);
-          } else {
-            try {
-              await pc.addIceCandidate(new RTCIceCandidate(candidate));
-            } catch {
-              // ignore invalid candidate
+          if (!candidate) return;
+          signalingQueueRef.current = signalingQueueRef.current.then(async () => {
+            if (rtcSetupPromiseRef.current) {
+              await rtcSetupPromiseRef.current;
             }
-          }
+            const pc = pcRef.current;
+            if (!pc) return;
+            if (!pc.remoteDescription) {
+              pendingIceRef.current.push(candidate);
+            } else {
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+              } catch {
+                // ignore invalid candidate
+              }
+            }
+          });
           return;
         }
 
@@ -761,21 +812,73 @@ export default function App() {
 
   const handleRetryMedia = async () => {
     const stream = await ensureLocalMedia();
-    if (stream && pcRef.current && phase === 'chatting') {
-      const senders = pcRef.current.getSenders();
+    const pc = pcRef.current;
+    if (stream && pc && phase === 'chatting') {
+      const transceivers = pc.getTransceivers();
+      let needsRenegotiate = false;
+
       for (const track of stream.getTracks()) {
-        const existingSender = senders.find((s) => s.track?.kind === track.kind);
-        if (existingSender) {
-          await existingSender.replaceTrack(track);
+        const matchingTransceiver = transceivers.find(
+          (t) =>
+            t.sender.track?.kind === track.kind ||
+            t.receiver.track?.kind === track.kind
+        );
+        if (matchingTransceiver) {
+          await matchingTransceiver.sender.replaceTrack(track);
+          if (matchingTransceiver.direction !== 'sendrecv') {
+            matchingTransceiver.direction = 'sendrecv';
+            needsRenegotiate = true;
+          }
         } else {
-          pcRef.current.addTrack(track, stream);
+          pc.addTrack(track, stream);
+          needsRenegotiate = true;
         }
       }
+
+      if (needsRenegotiate && pc.signalingState === 'stable') {
+        try {
+          makingOfferRef.current = true;
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          if (pc.localDescription) {
+            sendWs({
+              type: 'rtc:offer',
+              sdp: pc.localDescription.toJSON(),
+            });
+          }
+        } catch {
+          // ignore renegotiation error
+        } finally {
+          makingOfferRef.current = false;
+        }
+      }
+
       sendWs({
         type: 'rtc:media-state',
         audioEnabled: localAudioEnabledRef.current,
         videoEnabled: localVideoEnabledRef.current,
       });
+    }
+  };
+
+  const handleReconnectRtc = async () => {
+    const pc = pcRef.current;
+    if (!pc || phase !== 'chatting') return;
+    setRtcStatus('connecting');
+    try {
+      makingOfferRef.current = true;
+      const offer = await pc.createOffer({ iceRestart: true });
+      await pc.setLocalDescription(offer);
+      if (pc.localDescription) {
+        sendWs({
+          type: 'rtc:offer',
+          sdp: pc.localDescription.toJSON(),
+        });
+      }
+    } catch {
+      setRtcStatus('failed');
+    } finally {
+      makingOfferRef.current = false;
     }
   };
 
@@ -834,6 +937,7 @@ export default function App() {
           onToggleVideo={handleToggleVideo}
           onSwitchCamera={() => void handleSwitchCamera()}
           onRetryMedia={() => void handleRetryMedia()}
+          onReconnectRtc={() => void handleReconnectRtc()}
           onSwitchMode={handleSwitchMode}
           onToggleSound={() => setSoundEnabled((s) => !s)}
           onToggleDarkMode={() => setDarkMode((d) => !d)}

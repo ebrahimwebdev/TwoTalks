@@ -51,6 +51,7 @@ interface ChatScreenProps {
   onToggleVideo: () => void;
   onSwitchCamera: () => void;
   onRetryMedia: () => void;
+  onReconnectRtc: () => void;
   onSwitchMode: (mode: ChatMode) => void;
   onToggleSound: () => void;
   onToggleDarkMode: () => void;
@@ -94,6 +95,7 @@ export function ChatScreen({
   onToggleVideo,
   onSwitchCamera,
   onRetryMedia,
+  onReconnectRtc,
   onSwitchMode,
   onToggleSound,
   onToggleDarkMode,
@@ -677,11 +679,14 @@ export function ChatScreen({
               remoteVideoEnabled={remoteVideoEnabled}
               facingMode={facingMode}
               canSwitchCamera={canSwitchCamera}
+              confirmNext={confirmNext}
               onToggleAudio={onToggleAudio}
               onToggleVideo={onToggleVideo}
               onSwitchCamera={onSwitchCamera}
               onRetryMedia={onRetryMedia}
+              onReconnectRtc={onReconnectRtc}
               onSwitchToText={() => onSwitchMode('text')}
+              onNextTap={handleNextTap}
             />
           </div>
 

@@ -3,12 +3,16 @@ import {
   Camera,
   CameraOff,
   Loader2,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   RefreshCw,
   SwitchCamera,
   VideoOff,
+  VolumeX,
+  ZoomIn,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { GenderIcon } from './GenderIcon';
@@ -29,12 +33,35 @@ interface VideoCallStageProps {
   remoteVideoEnabled: boolean;
   facingMode: 'user' | 'environment';
   canSwitchCamera: boolean;
+  confirmNext: boolean;
   onToggleAudio: () => void;
   onToggleVideo: () => void;
   onSwitchCamera: () => void;
   onRetryMedia: () => void;
+  onReconnectRtc: () => void;
   onSwitchToText: () => void;
+  onNextTap: () => void;
 }
+
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  return isDesktop;
+}
+
+const ZOOM_STEPS = [1, 1.4, 1.8] as const;
 
 export function VideoCallStage({
   phase,
@@ -49,38 +76,91 @@ export function VideoCallStage({
   remoteVideoEnabled,
   facingMode,
   canSwitchCamera,
+  confirmNext,
   onToggleAudio,
   onToggleVideo,
   onSwitchCamera,
   onRetryMedia,
+  onReconnectRtc,
   onSwitchToText,
+  onNextTap,
 }: VideoCallStageProps) {
-  const remoteVideoDesktopRef = useRef<HTMLVideoElement | null>(null);
-  const localVideoDesktopRef = useRef<HTMLVideoElement | null>(null);
-  const remoteVideoMobileRef = useRef<HTMLVideoElement | null>(null);
-  const localVideoMobileRef = useRef<HTMLVideoElement | null>(null);
+  const isDesktop = useIsDesktop();
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const [showTextOption, setShowTextOption] = useState(false);
+  const [showReconnectHint, setShowReconnectHint] = useState(false);
+  const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [zoomIdx, setZoomIdx] = useState(0);
+  const [fitContain, setFitContain] = useState(false);
+
+  const zoomScale = ZOOM_STEPS[zoomIdx];
+
+  // Close expanded fullscreen when returning to searching/ended or pressing Esc
+  useEffect(() => {
+    if (phase === 'searching') {
+      setZoomIdx(0);
+    }
+  }, [phase]);
 
   useEffect(() => {
-    const attach = (el: HTMLVideoElement | null, stream: MediaStream | null) => {
-      if (!el) return;
-      if (el.srcObject !== stream) {
-        el.srcObject = stream;
-      }
-      if (stream) {
-        void el.play().catch(() => {
-          // Autoplay handled by muted/playsInline on user interaction
-        });
+    if (!isExpanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setIsExpanded(false);
       }
     };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isExpanded]);
 
-    attach(localVideoDesktopRef.current, localStream);
-    attach(localVideoMobileRef.current, localStream);
-    attach(remoteVideoDesktopRef.current, remoteStream);
-    attach(remoteVideoMobileRef.current, remoteStream);
-  }, [localStream, remoteStream, phase]);
+  // Attach local & remote MediaStreams to the single active <video> elements
+  useEffect(() => {
+    const localEl = localVideoRef.current;
+    if (localEl) {
+      if (localEl.srcObject !== localStream) {
+        localEl.srcObject = localStream;
+      }
+      if (localStream) {
+        void localEl.play().catch(() => {
+          // Muted local preview autoplay
+        });
+      }
+    }
+  }, [localStream, phase, isDesktop, isExpanded]);
 
-  // Offer a non-intrusive switch-to-text shortcut if waiting on video search
+  useEffect(() => {
+    const remoteEl = remoteVideoRef.current;
+    if (!remoteEl) return;
+
+    if (remoteEl.srcObject !== remoteStream) {
+      remoteEl.srcObject = remoteStream;
+    }
+
+    if (!remoteStream) {
+      setRemoteAudioBlocked(false);
+      return;
+    }
+
+    remoteEl.muted = false;
+    remoteEl
+      .play()
+      .then(() => {
+        setRemoteAudioBlocked(false);
+      })
+      .catch(() => {
+        // Browser blocked unmuted autoplay: mute & play so live video opens immediately
+        remoteEl.muted = true;
+        setRemoteAudioBlocked(true);
+        void remoteEl.play().catch(() => {
+          // Wait for user interaction
+        });
+      });
+  }, [remoteStream, phase, isDesktop, isExpanded]);
+
+  // Show switch-to-text hint if searching > 5s
   useEffect(() => {
     if (phase !== 'searching') {
       setShowTextOption(false);
@@ -89,6 +169,29 @@ export function VideoCallStage({
     const timer = window.setTimeout(() => setShowTextOption(true), 5000);
     return () => window.clearTimeout(timer);
   }, [phase]);
+
+  // Show manual reconnect button if WebRTC stays connecting > 7s
+  useEffect(() => {
+    if (phase !== 'chatting' || rtcStatus === 'connected') {
+      setShowReconnectHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowReconnectHint(true), 7000);
+    return () => window.clearTimeout(timer);
+  }, [phase, rtcStatus]);
+
+  const handleUnmuteRemote = () => {
+    const remoteEl = remoteVideoRef.current;
+    if (!remoteEl) return;
+    remoteEl.muted = false;
+    void remoteEl.play().then(() => {
+      setRemoteAudioBlocked(false);
+    });
+  };
+
+  const handleCycleZoom = () => {
+    setZoomIdx((prev) => (prev + 1) % ZOOM_STEPS.length);
+  };
 
   const hasRemoteVideoTrack = Boolean(remoteStream && remoteStream.getVideoTracks().length > 0);
   const showRemoteVideo =
@@ -149,6 +252,16 @@ export function VideoCallStage({
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#16B987]" />
               <span>Establishing live stream</span>
             </span>
+          )}
+          {(rtcStatus === 'failed' || showReconnectHint) && remoteVideoEnabled && (
+            <button
+              type="button"
+              onClick={onReconnectRtc}
+              className="mt-3.5 min-h-[38px] px-4 rounded-full bg-[#16B987] hover:bg-[#13a477] text-[#052016] text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reconnect video</span>
+            </button>
           )}
         </div>
       );
@@ -257,17 +370,157 @@ export function VideoCallStage({
     </div>
   );
 
-  return (
-    <>
-      {/* Desktop Omegle Stacked Dual-Video Layout */}
-      <div className="hidden lg:flex flex-col gap-3 h-full min-h-0">
-        {/* Top: Stranger / Remote Video */}
-        <div className="relative flex-1 min-h-0 rounded-2xl overflow-hidden bg-[#0c1410] border border-black/10 dark:border-white/[0.08] shadow-lg">
+  const renderRemoteQuickTools = () => (
+    <div className="flex items-center gap-1.5">
+      {showRemoteVideo && (
+        <button
+          type="button"
+          onClick={handleCycleZoom}
+          aria-label="Zoom video"
+          title={`Zoom (${zoomScale}x)`}
+          className={`min-h-[38px] px-2.5 rounded-full backdrop-blur-md border text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+            zoomScale > 1
+              ? 'bg-[#16B987] border-[#16B987] text-[#052016]'
+              : 'bg-black/55 hover:bg-black/75 border-white/15 text-white'
+          }`}
+        >
+          <ZoomIn className="w-3.5 h-3.5" />
+          <span>{zoomScale}x</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setIsExpanded((prev) => !prev)}
+        aria-label={isExpanded ? 'Exit full screen' : 'Expand full screen'}
+        title={isExpanded ? 'Exit full screen' : 'Expand full screen'}
+        className="min-h-[38px] min-w-[38px] rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer backdrop-blur-md"
+      >
+        {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+      </button>
+    </div>
+  );
+
+  // Expanded Fullscreen Theater Mode (works cleanly on both mobile & desktop)
+  if (isExpanded) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#070d0a] flex flex-col">
+        <div
+          className="relative flex-1 min-h-0 overflow-hidden"
+          onDoubleClick={() => setIsExpanded(false)}
+        >
           <video
-            ref={remoteVideoDesktopRef}
+            ref={remoteVideoRef}
             autoPlay
             playsInline
-            className="w-full h-full object-cover"
+            style={{ transform: `scale(${zoomScale})` }}
+            className={`w-full h-full transition-transform duration-200 ${
+              fitContain ? 'object-contain' : 'object-cover'
+            }`}
+          />
+          {renderRemoteOverlay()}
+
+          {/* Top Left: Partner badge */}
+          {partner && phase === 'chatting' && (
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-2 rounded-full bg-black/60 backdrop-blur-md border border-white/15 px-3 py-1.5 text-xs font-semibold text-white">
+              <GenderIcon gender={partner.gender} className="w-4 h-4" />
+              <span>{partner.gender === 'female' ? 'Female' : 'Male'}</span>
+              <span aria-hidden="true" className="text-white/50">·</span>
+              <span className="text-white/85">Bangladesh</span>
+              {!remoteAudioEnabled && (
+                <MicOff className="w-3.5 h-3.5 text-[#FF6B7F] ml-0.5" aria-label="Muted" />
+              )}
+            </div>
+          )}
+
+          {/* Top Right: Local Camera PiP + Fit/Zoom/Minimize */}
+          <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2">
+            <div className="flex items-center gap-1.5">
+              {showRemoteVideo && (
+                <button
+                  type="button"
+                  onClick={() => setFitContain((f) => !f)}
+                  className="min-h-[38px] px-3 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white text-xs font-semibold backdrop-blur-md cursor-pointer"
+                >
+                  {fitContain ? 'Fill' : 'Fit'}
+                </button>
+              )}
+              {renderRemoteQuickTools()}
+            </div>
+
+            <div className="w-[96px] sm:w-[132px] aspect-[3/4] rounded-2xl overflow-hidden bg-[#0d1511] border border-white/25 shadow-2xl relative">
+              <video
+                ref={localVideoRef}
+                autoPlay
+                playsInline
+                muted
+                className={`w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
+              />
+              {!localVideoEnabled && !mediaError && (
+                <div className="absolute inset-0 flex items-center justify-center bg-[#0d1511]/90">
+                  <CameraOff className="w-5 h-5 text-[#84988d]" />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {remoteAudioBlocked && showRemoteVideo && (
+            <button
+              type="button"
+              onClick={handleUnmuteRemote}
+              className="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 min-h-[42px] px-4 rounded-full bg-[#16B987] text-[#052016] text-xs font-bold inline-flex items-center gap-1.5 shadow-xl cursor-pointer"
+            >
+              <VolumeX className="w-4 h-4" />
+              <span>Tap to unmute audio</span>
+            </button>
+          )}
+
+          {/* Bottom Floating Controls */}
+          <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3 py-2 rounded-full bg-black/55 backdrop-blur-md border border-white/15">
+            {renderMediaControls(false)}
+            <button
+              type="button"
+              disabled={phase === 'searching'}
+              onClick={onNextTap}
+              className={`min-h-[44px] px-4 rounded-full text-sm font-bold transition-all whitespace-nowrap ${
+                phase === 'searching'
+                  ? 'bg-white/10 text-white/40 cursor-not-allowed'
+                  : confirmNext
+                    ? 'bg-[#FF5B6E] text-white cursor-pointer'
+                    : 'bg-white text-[#0b120e] hover:opacity-90 cursor-pointer'
+              }`}
+            >
+              {confirmNext ? 'Sure?' : 'Next'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsExpanded(false)}
+              className="min-h-[44px] px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Minimize2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Chat</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Desktop Omegle Stacked Dual-Video Layout
+  if (isDesktop) {
+    return (
+      <div className="flex flex-col gap-3 h-full min-h-0">
+        {/* Top: Stranger / Remote Video */}
+        <div
+          className="relative flex-1 min-h-0 rounded-2xl overflow-hidden bg-[#0c1410] border border-black/10 dark:border-white/[0.08] shadow-lg"
+          onDoubleClick={() => setIsExpanded(true)}
+        >
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            style={{ transform: `scale(${zoomScale})` }}
+            className="w-full h-full object-cover transition-transform duration-200"
           />
           {renderRemoteOverlay()}
 
@@ -282,12 +535,28 @@ export function VideoCallStage({
               )}
             </div>
           )}
+
+          {/* Top Right: Zoom & Fullscreen Expand controls */}
+          <div className="absolute top-3 right-3 z-10">
+            {renderRemoteQuickTools()}
+          </div>
+
+          {remoteAudioBlocked && showRemoteVideo && (
+            <button
+              type="button"
+              onClick={handleUnmuteRemote}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 min-h-[38px] px-4 rounded-full bg-[#16B987] text-[#052016] text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+            >
+              <VolumeX className="w-3.5 h-3.5" />
+              <span>Tap to unmute audio</span>
+            </button>
+          )}
         </div>
 
         {/* Bottom: Local / Your Video */}
         <div className="relative flex-1 min-h-0 rounded-2xl overflow-hidden bg-[#0c1410] border border-black/10 dark:border-white/[0.08] shadow-lg">
           <video
-            ref={localVideoDesktopRef}
+            ref={localVideoRef}
             autoPlay
             playsInline
             muted
@@ -304,74 +573,96 @@ export function VideoCallStage({
           </div>
         </div>
       </div>
+    );
+  }
 
-      {/* Mobile Touch-First Video Stage with PiP Local Preview */}
-      <div className="lg:hidden relative w-full h-[42dvh] min-h-[220px] max-h-[360px] shrink-0 rounded-2xl overflow-hidden bg-[#0c1410] border border-black/10 dark:border-white/[0.08] shadow-lg">
+  // Mobile Touch-First Video Stage with PiP Local Preview & Zoom/Expand controls
+  return (
+    <div
+      className="relative w-full h-[42dvh] min-h-[220px] max-h-[360px] shrink-0 rounded-2xl overflow-hidden bg-[#0c1410] border border-black/10 dark:border-white/[0.08] shadow-lg"
+      onDoubleClick={() => setIsExpanded(true)}
+    >
+      <video
+        ref={remoteVideoRef}
+        autoPlay
+        playsInline
+        style={{ transform: `scale(${zoomScale})` }}
+        className="w-full h-full object-cover transition-transform duration-200"
+      />
+      {renderRemoteOverlay()}
+
+      {partner && phase === 'chatting' && (
+        <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-white">
+          <GenderIcon gender={partner.gender} className="w-3.5 h-3.5" />
+          <span>{partner.gender === 'female' ? 'Female' : 'Male'}</span>
+          {!remoteAudioEnabled && (
+            <MicOff className="w-3 h-3 text-[#FF6B7F]" aria-label="Muted" />
+          )}
+        </div>
+      )}
+
+      {/* Local Picture-in-Picture preview */}
+      <div className="absolute top-2.5 right-2.5 z-20 w-[82px] aspect-[3/4] sm:w-[100px] rounded-xl overflow-hidden bg-[#0d1511] border border-white/25 shadow-xl">
         <video
-          ref={remoteVideoMobileRef}
+          ref={localVideoRef}
           autoPlay
           playsInline
-          className="w-full h-full object-cover"
+          muted
+          className={`w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
         />
-        {renderRemoteOverlay()}
-
-        {partner && phase === 'chatting' && (
-          <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-white">
-            <GenderIcon gender={partner.gender} className="w-3.5 h-3.5" />
-            <span>{partner.gender === 'female' ? 'Female' : 'Male'}</span>
-            {!remoteAudioEnabled && (
-              <MicOff className="w-3 h-3 text-[#FF6B7F]" aria-label="Muted" />
-            )}
+        {!localVideoEnabled && !mediaError && (
+          <div className="absolute inset-0 flex items-center justify-center bg-[#0d1511]/90">
+            <CameraOff className="w-4 h-4 text-[#84988d]" />
           </div>
         )}
-
-        {/* Local Picture-in-Picture preview */}
-        <div className="absolute top-2.5 right-2.5 z-20 w-[86px] aspect-[3/4] sm:w-[104px] rounded-xl overflow-hidden bg-[#0d1511] border border-white/25 shadow-xl">
-          <video
-            ref={localVideoMobileRef}
-            autoPlay
-            playsInline
-            muted
-            className={`w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
-          />
-          {!localVideoEnabled && !mediaError && (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#0d1511]/90">
-              <CameraOff className="w-4 h-4 text-[#84988d]" />
-            </div>
-          )}
-          {mediaError && (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#0d1511]/95 p-1 text-center">
-              <CameraOff className="w-4 h-4 text-[#FF5B6E]" />
-            </div>
-          )}
-        </div>
-
-        {/* If media permission failed on mobile, surface compact action banner */}
-        {mediaError && phase !== 'ended' && (
-          <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onRetryMedia}
-              className="min-h-[34px] px-3 rounded-full bg-[#16B987] text-[#052016] text-[11px] font-bold inline-flex items-center gap-1 shadow"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>Allow cam</span>
-            </button>
-            <button
-              type="button"
-              onClick={onSwitchToText}
-              className="min-h-[34px] px-3 rounded-full bg-black/65 text-white border border-white/20 text-[11px] font-semibold"
-            >
-              Text only
-            </button>
+        {mediaError && (
+          <div className="absolute inset-0 flex items-center justify-center bg-[#0d1511]/95 p-1 text-center">
+            <CameraOff className="w-4 h-4 text-[#FF5B6E]" />
           </div>
         )}
-
-        {/* Floating media controls bottom-left */}
-        <div className="absolute bottom-2.5 left-2.5 z-20">
-          {renderMediaControls(true)}
-        </div>
       </div>
-    </>
+
+      {/* If media permission failed on mobile, surface compact action banner */}
+      {mediaError && phase !== 'ended' && (
+        <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onRetryMedia}
+            className="min-h-[34px] px-3 rounded-full bg-[#16B987] text-[#052016] text-[11px] font-bold inline-flex items-center gap-1 shadow"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Allow cam</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSwitchToText}
+            className="min-h-[34px] px-3 rounded-full bg-black/65 text-white border border-white/20 text-[11px] font-semibold"
+          >
+            Text only
+          </button>
+        </div>
+      )}
+
+      {remoteAudioBlocked && showRemoteVideo && (
+        <button
+          type="button"
+          onClick={handleUnmuteRemote}
+          className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 min-h-[36px] px-3.5 rounded-full bg-[#16B987] text-[#052016] text-[11px] font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+        >
+          <VolumeX className="w-3.5 h-3.5" />
+          <span>Tap for sound</span>
+        </button>
+      )}
+
+      {/* Floating media controls bottom-left */}
+      <div className="absolute bottom-2.5 left-2.5 z-20">
+        {renderMediaControls(true)}
+      </div>
+
+      {/* Floating Zoom & Fullscreen expand controls bottom-right */}
+      <div className="absolute bottom-2.5 right-2.5 z-20">
+        {renderRemoteQuickTools()}
+      </div>
+    </div>
   );
 }
