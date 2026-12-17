@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI } from '@google/genai';
 import type {
+  ChatMode,
   GenderIdentity,
   RegionChoice,
   ReportReason,
@@ -71,48 +72,6 @@ const VIRTUAL_POOL: VirtualPersona[] = [
     personaPrompt:
       'You are a 21-year-old BBA student in Khulna, Bangladesh. Friendly, laid-back, and conversational. Keep replies short and responsive to the user messages.',
   },
-  {
-    token: 'user_ww_f_01',
-    gender: 'female',
-    region: 'worldwide',
-    personaPrompt:
-      'You are a 22-year-old literature student in London, UK chatting while taking a study break. Casual, friendly, 1-2 short sentences per reply, directly matching the conversation.',
-  },
-  {
-    token: 'user_ww_f_02',
-    gender: 'female',
-    region: 'worldwide',
-    personaPrompt:
-      'You are a 24-year-old illustrator in Kuala Lumpur, Malaysia who loves night walks and street food. Keep texts brief, natural, and engaged with the user topic.',
-  },
-  {
-    token: 'user_ww_f_03',
-    gender: 'female',
-    region: 'worldwide',
-    personaPrompt:
-      'You are a 21-year-old student from Toronto, Canada killing time late at night. Friendly, curious, and brief like real texting.',
-  },
-  {
-    token: 'user_ww_m_01',
-    gender: 'male',
-    region: 'worldwide',
-    personaPrompt:
-      'You are a 23-year-old music producer in Berlin, Germany chatting online. Casual, relaxed, 1-2 short sentences matching the conversation.',
-  },
-  {
-    token: 'user_ww_m_02',
-    gender: 'male',
-    region: 'worldwide',
-    personaPrompt:
-      'You are a 25-year-old photographer from Singapore traveling around Asia. Friendly, concise, everyday texting style.',
-  },
-  {
-    token: 'user_ww_m_03',
-    gender: 'male',
-    region: 'worldwide',
-    personaPrompt:
-      'You are a 22-year-old software intern in New York taking a break. Casual, upbeat, short chat replies directly relevant to what the user says.',
-  },
 ];
 
 let aiClient: GoogleGenAI | null = null;
@@ -132,6 +91,7 @@ interface ClientSession {
   id: string;
   ws: WebSocket;
   token: string;
+  mode: ChatMode;
   region: RegionChoice;
   gender: GenderIdentity;
   blockedTokens: Set<string>;
@@ -197,8 +157,12 @@ function getDisplayOnlineCount(): number {
   return baseOnlineOffset + clients.size;
 }
 
+function isChatMode(val: unknown): val is ChatMode {
+  return val === 'video' || val === 'text';
+}
+
 function isRegionChoice(val: unknown): val is RegionChoice {
-  return val === 'worldwide' || val === 'bangladesh';
+  return val === 'bangladesh';
 }
 
 function isGenderIdentity(val: unknown): val is GenderIdentity {
@@ -267,7 +231,7 @@ function areCompatible(a: ClientSession, b: ClientSession): boolean {
   if (a.blockedTokens.has(b.token) || b.blockedTokens.has(a.token)) {
     return false;
   }
-  return a.region === b.region;
+  return a.mode === b.mode && a.region === b.region;
 }
 
 function pickCompatibleVirtualUser(client: ClientSession): VirtualPersona | null {
@@ -405,6 +369,8 @@ function matchWithVirtualUser(client: ClientSession): void {
       gender: persona.gender,
       region: persona.region,
       mismatchWarning,
+      mode: 'text',
+      isVirtual: true,
     },
   });
   broadcastStats();
@@ -488,6 +454,9 @@ function tryMatchQueue(): void {
               gender: clientB.gender,
               region: clientB.region,
               mismatchWarning: bMismatch,
+              mode: clientA.mode,
+              webrtcInitiator: true,
+              isVirtual: false,
             },
           });
 
@@ -499,6 +468,9 @@ function tryMatchQueue(): void {
               gender: clientA.gender,
               region: clientA.region,
               mismatchWarning: aMismatch,
+              mode: clientB.mode,
+              webrtcInitiator: false,
+              isVirtual: false,
             },
           });
 
@@ -606,7 +578,8 @@ async function startServer(): Promise<void> {
       id: clientId,
       ws,
       token: crypto.randomBytes(12).toString('hex'),
-      region: 'worldwide',
+      mode: 'video',
+      region: 'bangladesh',
       gender: 'male',
       blockedTokens: new Set<string>(),
       state: 'idle',
@@ -660,7 +633,8 @@ async function startServer(): Promise<void> {
         }
         removeFromQueue(clientId);
 
-        session.region = isRegionChoice(data.region) ? data.region : 'worldwide';
+        session.mode = isChatMode(data.mode) ? data.mode : 'video';
+        session.region = isRegionChoice(data.region) ? data.region : 'bangladesh';
         session.gender = isGenderIdentity(data.gender) ? data.gender : 'male';
         if (Array.isArray(data.blockedTokens)) {
           session.blockedTokens = new Set(
@@ -674,6 +648,7 @@ async function startServer(): Promise<void> {
         searchQueue.push(clientId);
         sendJson(ws, {
           type: 'queue:searching',
+          mode: session.mode,
           region: session.region,
           gender: session.gender,
         });
@@ -681,11 +656,11 @@ async function startServer(): Promise<void> {
         // Priority 1: match two compatible real-time live users immediately
         tryMatchQueue();
 
-        // Priority 2: if still waiting, match from the active random pool
-        if (session.state === 'searching') {
+        // Priority 2: in text mode, if still waiting, match from the active random pool
+        if (session.state === 'searching' && session.mode === 'text') {
           clearFallbackTimer(session);
           session.fallbackTimer = setTimeout(() => {
-            if (session.state === 'searching') {
+            if (session.state === 'searching' && session.mode === 'text') {
               matchWithVirtualUser(session);
             }
           }, HUMAN_MATCH_WAIT_MS);
@@ -799,6 +774,38 @@ async function startServer(): Promise<void> {
           messageId,
         });
         return;
+      }
+
+      if (
+        type === 'rtc:offer' ||
+        type === 'rtc:answer' ||
+        type === 'rtc:ice' ||
+        type === 'rtc:media-state'
+      ) {
+        if (session.state !== 'chatting' || !session.roomId || !session.partnerId) return;
+        const room = rooms.get(session.roomId);
+        if (!room || room.closed || room.virtualPersona) return;
+        const partner = clients.get(session.partnerId);
+        if (!partner || partner.roomId !== room.id) return;
+
+        if (type === 'rtc:offer' || type === 'rtc:answer') {
+          if (!data.sdp || typeof data.sdp !== 'object') return;
+          sendJson(partner.ws, { type, sdp: data.sdp });
+          return;
+        }
+        if (type === 'rtc:ice') {
+          if (!data.candidate || typeof data.candidate !== 'object') return;
+          sendJson(partner.ws, { type: 'rtc:ice', candidate: data.candidate });
+          return;
+        }
+        if (type === 'rtc:media-state') {
+          sendJson(partner.ws, {
+            type: 'rtc:media-state',
+            audioEnabled: Boolean(data.audioEnabled),
+            videoEnabled: Boolean(data.videoEnabled),
+          });
+          return;
+        }
       }
 
       if (type === 'chat:leave') {

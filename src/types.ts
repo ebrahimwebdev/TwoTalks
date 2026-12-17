@@ -1,4 +1,5 @@
-export type RegionChoice = 'worldwide' | 'bangladesh';
+export type ChatMode = 'video' | 'text';
+export type RegionChoice = 'bangladesh';
 export type GenderIdentity = 'male' | 'female';
 
 export type ChatPhase = 'landing' | 'setup' | 'searching' | 'chatting' | 'ended';
@@ -16,6 +17,9 @@ export interface PartnerInfo {
   gender: GenderIdentity;
   region: RegionChoice;
   mismatchWarning: boolean;
+  mode?: ChatMode;
+  webrtcInitiator?: boolean;
+  isVirtual?: boolean;
 }
 
 export type ReportReason =

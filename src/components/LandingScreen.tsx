@@ -1,10 +1,13 @@
-import { ArrowRight, Check, Lock, Moon, Sun } from 'lucide-react';
+import { ArrowRight, Check, Lock, MessageSquare, Moon, Sun, Video } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import type { ChatMode } from '../types';
 import type { ModalType } from './InfoModal';
 
 interface LandingScreenProps {
   onlineCount: number;
   darkMode: boolean;
+  mode: ChatMode;
+  onChangeMode: (mode: ChatMode) => void;
   onToggleDarkMode: () => void;
   onStart: () => void;
   onOpenModal: (modal: ModalType) => void;
@@ -13,6 +16,8 @@ interface LandingScreenProps {
 export function LandingScreen({
   onlineCount,
   darkMode,
+  mode,
+  onChangeMode,
   onToggleDarkMode,
   onStart,
   onOpenModal,
@@ -45,14 +50,14 @@ export function LandingScreen({
           </h1>
 
           <p className="mt-3.5 text-[15px] leading-relaxed text-[#425449] dark:text-[#9fb2a7]">
-            Text only. No signup. Type in Bangla or English.
+            Live video &amp; text chat. No signup. Bangla or English.
           </p>
           <p className="mt-1.5 text-[15px] leading-relaxed text-[#425449] dark:text-[#9fb2a7]">
-            নতুন কারও সাথে কথা বলুন।
+            নতুন কারও সাথে ভিডিও বা টেক্সটে কথা বলুন।
           </p>
 
           {/* Real-time online indicator */}
-          <div className="mt-6 flex items-center justify-center gap-2 text-sm text-[#425449] dark:text-[#a8bab0]">
+          <div className="mt-5 flex items-center justify-center gap-2 text-sm text-[#425449] dark:text-[#a8bab0]">
             <span className="w-2.5 h-2.5 rounded-full bg-[#16B987] shrink-0" aria-hidden="true" />
             <span className="font-bold tabular-nums text-[#111c16] dark:text-white">
               {onlineCount.toLocaleString()}
@@ -60,14 +65,43 @@ export function LandingScreen({
             <span>{onlineCount === 1 ? 'person online now' : 'people online now'}</span>
           </div>
 
-          {/* Primary CTA row matching screenshot */}
-          <div className="mt-4 flex items-center gap-2.5">
+          {/* Omegle Mode Selector: Video / Text */}
+          <div className="mt-5 grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#eef3ef] dark:bg-[#0d1410] border border-black/[0.06] dark:border-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => onChangeMode('video')}
+              className={`min-h-[44px] rounded-xl px-3 text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                mode === 'video'
+                  ? 'bg-white dark:bg-[#192720] text-[#0c7a59] dark:text-[#34d399] shadow-sm'
+                  : 'text-[#4a5b50] dark:text-[#84988d] hover:text-[#111c16] dark:hover:text-white'
+              }`}
+            >
+              <Video className="w-4 h-4" />
+              <span>Video Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeMode('text')}
+              className={`min-h-[44px] rounded-xl px-3 text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                mode === 'text'
+                  ? 'bg-white dark:bg-[#192720] text-[#0c7a59] dark:text-[#34d399] shadow-sm'
+                  : 'text-[#4a5b50] dark:text-[#84988d] hover:text-[#111c16] dark:hover:text-white'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>Text Chat</span>
+            </button>
+          </div>
+
+          {/* Primary CTA row */}
+          <div className="mt-3.5 flex items-center gap-2.5">
             <button
               type="button"
               onClick={onStart}
-              className="flex-1 min-h-[54px] rounded-full bg-[#16B987] hover:bg-[#13a477] active:scale-[0.99] text-[#052016] font-bold text-base transition-all cursor-pointer whitespace-nowrap px-6"
+              className="flex-1 min-h-[54px] rounded-full bg-[#16B987] hover:bg-[#13a477] active:scale-[0.99] text-[#052016] font-bold text-base transition-all cursor-pointer whitespace-nowrap px-6 inline-flex items-center justify-center gap-2"
             >
-              Start chatting
+              {mode === 'video' ? <Video className="w-5 h-5" /> : <MessageSquare className="w-5 h-5" />}
+              <span>{mode === 'video' ? 'Start video chat' : 'Start text chat'}</span>
             </button>
             <button
               type="button"

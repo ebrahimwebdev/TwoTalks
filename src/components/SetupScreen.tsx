@@ -1,14 +1,14 @@
-import { ArrowLeft, Check, Home, Info, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Check, Home, Info, MessageSquare, ShieldCheck, Video } from 'lucide-react';
 import { GenderIcon } from './GenderIcon';
-import type { GenderIdentity, RegionChoice } from '../types';
+import type { ChatMode, GenderIdentity } from '../types';
 import type { ModalType } from './InfoModal';
 
 interface SetupScreenProps {
-  region: RegionChoice;
+  mode: ChatMode;
   gender: GenderIdentity;
   agreed: boolean;
   onBack: () => void;
-  onChangeRegion: (region: RegionChoice) => void;
+  onChangeMode: (mode: ChatMode) => void;
   onChangeGender: (gender: GenderIdentity) => void;
   onToggleAgreed: () => void;
   onContinue: () => void;
@@ -18,18 +18,18 @@ interface SetupScreenProps {
 const RULES = [
   { tag: 'AGE 18', text: 'You must be 18 or older. If you are younger, please leave.' },
   { tag: 'RESPECT', text: 'No harassment, threats, bullying or hate.' },
-  { tag: 'CLEAN', text: 'No sexual content. Do not send or ask for it.' },
+  { tag: 'CLEAN', text: 'No nudity or sexual content on camera or in text.' },
   { tag: 'PRIVATE', text: 'No phone numbers, social media, addresses or links.' },
   { tag: 'NO SPAM', text: 'No ads, scams or selling. Nothing illegal.' },
   { tag: 'REPORT', text: 'Report rule breakers. We review and ban them.' },
 ];
 
 export function SetupScreen({
-  region,
+  mode,
   gender,
   agreed,
   onBack,
-  onChangeRegion,
+  onChangeMode,
   onChangeGender,
   onToggleAgreed,
   onContinue,
@@ -83,39 +83,53 @@ export function SetupScreen({
             Chats are deleted when they end. Reported chats are saved so we can review them.
           </p>
 
-          {/* Region + Gender Identification & Filter Card */}
+          {/* Mode + Region + Gender Card */}
           <section className="rounded-3xl bg-white/95 dark:bg-[#141e18]/95 border border-black/10 dark:border-white/[0.07] p-4 space-y-4">
-            {/* Region */}
+            {/* Chat Mode */}
             <div>
               <p className="text-xs font-medium text-[#4a5b50] dark:text-[#96aaa0] mb-2">
-                Who do you want to meet?
+                Chat mode
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => onChangeRegion('worldwide')}
-                  className={`min-h-[46px] rounded-2xl px-3 text-sm font-semibold border transition-colors flex items-center justify-center gap-2 whitespace-nowrap ${
-                    region === 'worldwide'
+                  onClick={() => onChangeMode('video')}
+                  className={`min-h-[46px] rounded-2xl px-3 text-sm font-semibold border transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                    mode === 'video'
                       ? 'border-[#16B987] bg-[#16B987]/12 text-[#0b6e4f] dark:text-white'
                       : 'border-black/10 dark:border-white/10 text-[#3a4a40] dark:text-[#96aaa0] hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
-                  <span aria-hidden="true">🌍</span>
-                  <span>Worldwide</span>
+                  <Video className="w-4 h-4" />
+                  <span>Video Call</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeRegion('bangladesh')}
-                  className={`min-h-[46px] rounded-2xl px-3 text-sm font-semibold border transition-colors flex items-center justify-center gap-2 whitespace-nowrap ${
-                    region === 'bangladesh'
+                  onClick={() => onChangeMode('text')}
+                  className={`min-h-[46px] rounded-2xl px-3 text-sm font-semibold border transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                    mode === 'text'
                       ? 'border-[#16B987] bg-[#16B987]/12 text-[#0b6e4f] dark:text-white'
                       : 'border-black/10 dark:border-white/10 text-[#3a4a40] dark:text-[#96aaa0] hover:bg-black/5 dark:hover:bg-white/5'
                   }`}
                 >
-                  <span aria-hidden="true">🇧🇩</span>
-                  <span>Only Bangladesh</span>
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Text Only</span>
                 </button>
               </div>
+              {mode === 'video' && (
+                <p className="mt-2 text-[11px] text-[#586a5f] dark:text-[#84988d]">
+                  Camera &amp; microphone access will be requested for live 1-on-1 video calling.
+                </p>
+              )}
+            </div>
+
+            {/* Region: Only Bangladesh */}
+            <div className="pt-3 border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between text-xs">
+              <span className="font-medium text-[#4a5b50] dark:text-[#96aaa0]">Region</span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#0b6e4f] dark:text-[#34d399]">
+                <span aria-hidden="true">🇧🇩</span>
+                <span>Only Bangladesh</span>
+              </span>
             </div>
 
             {/* Your gender identity (visible in chat) */}
@@ -209,13 +223,14 @@ export function SetupScreen({
             type="button"
             disabled={!agreed}
             onClick={onContinue}
-            className={`w-full min-h-[54px] rounded-full font-bold text-base transition-all ${
+            className={`w-full min-h-[54px] rounded-full font-bold text-base transition-all inline-flex items-center justify-center gap-2 ${
               agreed
                 ? 'bg-[#16B987] hover:bg-[#13a477] text-[#052016] cursor-pointer active:scale-[0.99]'
                 : 'bg-[#d0dbd4] dark:bg-[#194534] text-[#6a7d72] dark:text-[#0b120e] cursor-not-allowed opacity-70'
             }`}
           >
-            Start chatting
+            {mode === 'video' ? <Video className="w-5 h-5" /> : <MessageSquare className="w-5 h-5" />}
+            <span>{mode === 'video' ? 'Start video chat' : 'Start text chat'}</span>
           </button>
         </div>
       </div>

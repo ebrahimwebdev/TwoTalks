@@ -122,22 +122,20 @@ export function InfoModal({ modal, onClose, onSubmitReport }: InfoModalProps) {
         {modal === 'help' && (
           <div className="space-y-3 text-sm leading-relaxed text-[#3a4a40] dark:text-[#a8bab0]">
             <p>
-              <strong className="text-[#111c16] dark:text-white">How matching works:</strong>{' '}
-              Choose your region (Worldwide or Only Bangladesh) and select your gender before
-              starting.
+              <strong className="text-[#111c16] dark:text-white">How Omegle-style matching works:</strong>{' '}
+              Pick Video Call or Text Only and select your gender before starting (Bangladesh only).
             </p>
             <p>
-              <strong className="text-[#111c16] dark:text-white">How Male/Female identification works:</strong>{' '}
-              Because TwoTalks requires zero signup and collects no personal ID, each person
-              declares their gender before entering a chat. Their declared gender appears in the
-              chat header and welcome note.
+              <strong className="text-[#111c16] dark:text-white">Live video &amp; controls:</strong>{' '}
+              Video calls connect directly peer-to-peer. You can mute your mic, turn off your camera,
+              switch front/back cameras, or press <span className="font-semibold">Next</span> (or{' '}
+              <span className="font-semibold">Esc</span> twice on desktop) to skip immediately.
             </p>
             <p>
               <strong className="text-[#111c16] dark:text-white">Spotting dishonest users:</strong>{' '}
-              If someone lies about being Male or Female, open the{' '}
+              If someone violates rules or misrepresents their gender, open the{' '}
               <span className="font-semibold">⋮ menu</span> and choose{' '}
-              <span className="font-semibold">Report user → Wrong or fake gender</span>.
-              Repeatedly flagged sessions show a warning indicator to future matches.
+              <span className="font-semibold">Report user</span>.
             </p>
           </div>
         )}
@@ -147,7 +145,7 @@ export function InfoModal({ modal, onClose, onSubmitReport }: InfoModalProps) {
             <p>You must be at least 18 years old to use TwoTalks.</p>
             <ul className="list-disc pl-5 space-y-1.5">
               <li>No harassment, threats, hate speech, or bullying.</li>
-              <li>No sexually explicit content or solicitation.</li>
+              <li>No nudity, sexually explicit behavior, or solicitation on video or text.</li>
               <li>Do not share phone numbers, social handles, addresses, or external links.</li>
               <li>Do not misrepresent your gender to deceive or harass others.</li>
               <li>No spam, scams, advertisements, or illegal activity.</li>
@@ -162,13 +160,13 @@ export function InfoModal({ modal, onClose, onSubmitReport }: InfoModalProps) {
               No account, email, phone number, or profile is created.
             </p>
             <p>
-              Messages travel through our real-time relay only while the chat is active. The moment
-              either person leaves or taps Next, the room and its messages are permanently erased
-              from memory.
+              Video and audio stream directly between browsers without being recorded or saved. Text
+              messages stay only in active memory and are erased immediately when either person
+              leaves or taps Next.
             </p>
             <p>
-              The only exception is when a user submits a safety report: the active transcript is
-              attached to that report for safety review and moderation.
+              The only exception is when a user submits a safety report: the active text transcript
+              is attached to that report for safety review and moderation.
             </p>
           </div>
         )}
