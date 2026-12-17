@@ -170,15 +170,20 @@ export function VideoCallStage({
     return () => window.clearTimeout(timer);
   }, [phase]);
 
-  // Show manual reconnect button if WebRTC stays connecting > 7s
+  const hasRemoteVideoTrack = Boolean(remoteStream && remoteStream.getVideoTracks().length > 0);
+  const showRemoteVideo =
+    phase === 'chatting' && hasRemoteVideoTrack && remoteVideoEnabled;
+  const isRemoteVideoReady = rtcStatus === 'connected' && hasRemoteVideoTrack;
+
+  // Show manual reconnect button if video stays unavailable > 6s
   useEffect(() => {
-    if (phase !== 'chatting' || rtcStatus === 'connected') {
+    if (phase !== 'chatting' || isRemoteVideoReady || !remoteVideoEnabled) {
       setShowReconnectHint(false);
       return;
     }
-    const timer = window.setTimeout(() => setShowReconnectHint(true), 7000);
+    const timer = window.setTimeout(() => setShowReconnectHint(true), 6000);
     return () => window.clearTimeout(timer);
-  }, [phase, rtcStatus]);
+  }, [phase, isRemoteVideoReady, remoteVideoEnabled]);
 
   const handleUnmuteRemote = () => {
     const remoteEl = remoteVideoRef.current;
@@ -192,10 +197,6 @@ export function VideoCallStage({
   const handleCycleZoom = () => {
     setZoomIdx((prev) => (prev + 1) % ZOOM_STEPS.length);
   };
-
-  const hasRemoteVideoTrack = Boolean(remoteStream && remoteStream.getVideoTracks().length > 0);
-  const showRemoteVideo =
-    phase === 'chatting' && hasRemoteVideoTrack && remoteVideoEnabled;
 
   const renderRemoteOverlay = () => {
     if (phase === 'searching') {
@@ -247,7 +248,8 @@ export function VideoCallStage({
                 ? 'Camera is off'
                 : 'Connecting video...'}
           </p>
-          {rtcStatus === 'connecting' && (
+          {(rtcStatus === 'connecting' ||
+            (rtcStatus === 'connected' && !hasRemoteVideoTrack && remoteVideoEnabled)) && (
             <span className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[#96aaa0]">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#16B987]" />
               <span>Establishing live stream</span>
@@ -413,6 +415,9 @@ export function VideoCallStage({
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            onLoadedMetadata={(e) => {
+              void e.currentTarget.play().catch(() => {});
+            }}
             style={{ transform: `scale(${zoomScale})` }}
             className={`w-full h-full transition-transform duration-200 ${
               fitContain ? 'object-contain' : 'object-cover'
@@ -519,6 +524,9 @@ export function VideoCallStage({
             ref={remoteVideoRef}
             autoPlay
             playsInline
+            onLoadedMetadata={(e) => {
+              void e.currentTarget.play().catch(() => {});
+            }}
             style={{ transform: `scale(${zoomScale})` }}
             className="w-full h-full object-cover transition-transform duration-200"
           />
@@ -586,6 +594,9 @@ export function VideoCallStage({
         ref={remoteVideoRef}
         autoPlay
         playsInline
+        onLoadedMetadata={(e) => {
+          void e.currentTarget.play().catch(() => {});
+        }}
         style={{ transform: `scale(${zoomScale})` }}
         className="w-full h-full object-cover transition-transform duration-200"
       />
