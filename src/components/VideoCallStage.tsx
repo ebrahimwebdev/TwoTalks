@@ -633,24 +633,33 @@ export function VideoCallStage({
         )}
       </div>
 
-      {/* If media permission failed on mobile, surface compact action banner */}
+      {/* If media permission failed on mobile, surface clear reason + action banner without covering partner badge */}
       {mediaError && phase !== 'ended' && (
-        <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onRetryMedia}
-            className="min-h-[34px] px-3 rounded-full bg-[#16B987] text-[#052016] text-[11px] font-bold inline-flex items-center gap-1 shadow"
-          >
-            <RefreshCw className="w-3 h-3" />
-            <span>Allow cam</span>
-          </button>
-          <button
-            type="button"
-            onClick={onSwitchToText}
-            className="min-h-[34px] px-3 rounded-full bg-black/65 text-white border border-white/20 text-[11px] font-semibold"
-          >
-            Text only
-          </button>
+        <div
+          className={`absolute left-2.5 right-[98px] z-20 flex flex-col items-start gap-1.5 ${
+            partner && phase === 'chatting' ? 'top-11' : 'top-2.5'
+          }`}
+        >
+          <p className="rounded-xl bg-black/75 backdrop-blur-md border border-[#FF5B6E]/40 px-2.5 py-1.5 text-[11px] font-medium text-white leading-snug shadow">
+            {mediaError}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onRetryMedia}
+              className="min-h-[34px] px-3 rounded-full bg-[#16B987] text-[#052016] text-[11px] font-bold inline-flex items-center gap-1 shadow cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Allow cam</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSwitchToText}
+              className="min-h-[34px] px-3 rounded-full bg-black/65 text-white border border-white/20 text-[11px] font-semibold cursor-pointer"
+            >
+              Text only
+            </button>
+          </div>
         </div>
       )}
 

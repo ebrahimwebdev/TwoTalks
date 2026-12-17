@@ -178,8 +178,12 @@ export default function App() {
 
   const ensureLocalMedia = useCallback(
     async (requestedFacing?: 'user' | 'environment'): Promise<MediaStream | null> => {
-      if (localStreamRef.current && !requestedFacing) {
-        return localStreamRef.current;
+      const existing = localStreamRef.current;
+      const hasLiveVideo = Boolean(
+        existing?.getVideoTracks().some((t) => t.readyState === 'live')
+      );
+      if (existing && hasLiveVideo && !requestedFacing) {
+        return existing;
       }
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -246,11 +250,11 @@ export default function App() {
       } catch (err) {
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setMediaError('Camera or mic permission denied. Allow access to video chat.');
+          setMediaError('Camera blocked. Open site permissions in browser bar & allow Camera.');
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
           setMediaError('No camera or microphone found on this device.');
         } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setMediaError('Camera is currently busy in another app.');
+          setMediaError('Camera is busy in another app or tab.');
         } else {
           setMediaError('Could not start camera & mic. Check device permissions.');
         }
@@ -282,8 +286,9 @@ export default function App() {
         stream.getTracks().forEach((track) => {
           pc.addTrack(track, stream);
         });
-      } else {
-        // Still allow receiving remote caller video/audio even if local cam failed
+      } else if (isInitiator) {
+        // Only the offerer needs recvonly transceivers when local cam is unavailable;
+        // the answerer receives matching transceivers from the incoming offer.
         pc.addTransceiver('video', { direction: 'recvonly' });
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
@@ -867,54 +872,77 @@ export default function App() {
   };
 
   const handleRetryMedia = async () => {
+    setLocalVideoEnabled(true);
+    localVideoEnabledRef.current = true;
     const stream = await ensureLocalMedia();
-    const pc = pcRef.current;
-    if (stream && pc && phase === 'chatting') {
-      const transceivers = pc.getTransceivers();
-      let needsRenegotiate = false;
+    if (!stream) return;
 
-      for (const track of stream.getTracks()) {
-        const matchingTransceiver = transceivers.find(
-          (t) =>
-            t.sender.track?.kind === track.kind ||
-            t.receiver.track?.kind === track.kind
-        );
-        if (matchingTransceiver) {
-          await matchingTransceiver.sender.replaceTrack(track);
-          if (matchingTransceiver.direction !== 'sendrecv') {
-            matchingTransceiver.direction = 'sendrecv';
+    const hasVideo = stream.getVideoTracks().length > 0;
+    const hasAudio = stream.getAudioTracks().length > 0;
+    if (!hasAudio) {
+      setLocalAudioEnabled(false);
+      localAudioEnabledRef.current = false;
+    }
+
+    signalingQueueRef.current = signalingQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        const pc = pcRef.current;
+        if (!pc || phaseRef.current !== 'chatting') return;
+
+        const transceivers = pc.getTransceivers();
+        let needsRenegotiate = false;
+
+        for (const track of stream.getTracks()) {
+          const matchingTransceiver =
+            transceivers.find(
+              (t) =>
+                t.mid !== null &&
+                (t.sender.track?.kind === track.kind ||
+                  t.receiver.track?.kind === track.kind)
+            ) ??
+            transceivers.find(
+              (t) =>
+                t.sender.track?.kind === track.kind ||
+                t.receiver.track?.kind === track.kind
+            );
+
+          if (matchingTransceiver) {
+            await matchingTransceiver.sender.replaceTrack(track);
+            if (matchingTransceiver.direction !== 'sendrecv') {
+              matchingTransceiver.direction = 'sendrecv';
+              needsRenegotiate = true;
+            }
+          } else {
+            pc.addTrack(track, stream);
             needsRenegotiate = true;
           }
-        } else {
-          pc.addTrack(track, stream);
-          needsRenegotiate = true;
         }
-      }
 
-      if (needsRenegotiate && pc.signalingState === 'stable') {
-        try {
-          makingOfferRef.current = true;
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          if (pc.localDescription) {
-            sendWs({
-              type: 'rtc:offer',
-              sdp: pc.localDescription.toJSON(),
-            });
+        if (needsRenegotiate && pc.signalingState === 'stable') {
+          try {
+            makingOfferRef.current = true;
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            if (pc.localDescription) {
+              sendWs({
+                type: 'rtc:offer',
+                sdp: pc.localDescription.toJSON(),
+              });
+            }
+          } catch {
+            // ignore renegotiation error
+          } finally {
+            makingOfferRef.current = false;
           }
-        } catch {
-          // ignore renegotiation error
-        } finally {
-          makingOfferRef.current = false;
         }
-      }
 
-      sendWs({
-        type: 'rtc:media-state',
-        audioEnabled: localAudioEnabledRef.current,
-        videoEnabled: localVideoEnabledRef.current,
+        sendWs({
+          type: 'rtc:media-state',
+          audioEnabled: hasAudio && localAudioEnabledRef.current,
+          videoEnabled: hasVideo && localVideoEnabledRef.current,
+        });
       });
-    }
   };
 
   const handleReconnectRtc = async () => {
